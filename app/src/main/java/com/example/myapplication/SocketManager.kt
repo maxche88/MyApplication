@@ -26,11 +26,18 @@ class SocketManager private constructor() {
     private var clientId: String? = null
     private var currentRoom: String? = null
 
+    // ✅ Интерфейс для уведомлений UI (все методы в одном месте)
     interface SocketListener {
         fun onConnectionStateChanged(connected: Boolean, message: String)
         fun onNewMessage(text: String, sender: String, timestamp: String, senderId: String)
         fun onClientsUpdated(clients: List<Map<String, String>>)
         fun onConnectionError(error: ConnectionError, rawMessage: String?)
+
+        // ✅ Методы для управления диалогами
+        fun onDialogListUpdated(dialogs: List<DialogInfo>, count: Int, limit: Int)
+        fun onDialogCreated(dialogId: String, roomId: String, createdAt: String, autoCreated: Boolean)
+        fun onDialogDeleted(dialogId: String)
+        fun onDialogError(error: String, message: String)
     }
 
     private val listeners = mutableListOf<SocketListener>()
@@ -42,6 +49,10 @@ class SocketManager private constructor() {
     fun removeListener(listener: SocketListener) {
         listeners.remove(listener)
     }
+
+    // ============================================================
+    // МЕТОДЫ УВЕДОМЛЕНИЯ
+    // ============================================================
 
     private fun notifyConnectionStateChanged(connected: Boolean, message: String) {
         listeners.forEach { it.onConnectionStateChanged(connected, message) }
@@ -59,6 +70,34 @@ class SocketManager private constructor() {
     private fun notifyClientsUpdated(clients: List<Map<String, String>>) {
         listeners.forEach { it.onClientsUpdated(clients) }
     }
+
+    private fun notifyDialogListUpdated(dialogs: List<DialogInfo>, count: Int, limit: Int) {
+        listeners.forEach {
+            it.onDialogListUpdated(dialogs, count, limit)
+        }
+    }
+
+    private fun notifyDialogCreated(dialogId: String, roomId: String, createdAt: String, autoCreated: Boolean) {
+        listeners.forEach {
+            it.onDialogCreated(dialogId, roomId, createdAt, autoCreated)
+        }
+    }
+
+    private fun notifyDialogDeleted(dialogId: String) {
+        listeners.forEach {
+            it.onDialogDeleted(dialogId)
+        }
+    }
+
+    private fun notifyDialogError(error: String, message: String) {
+        listeners.forEach {
+            it.onDialogError(error, message)
+        }
+    }
+
+    // ============================================================
+    // ПУБЛИЧНЫЕ МЕТОДЫ: ПОДКЛЮЧЕНИЕ
+    // ============================================================
 
     fun connect(ip: String, port: String) {
         if (isConnected) {
@@ -84,19 +123,27 @@ class SocketManager private constructor() {
         Log.d(TAG, "Connecting to: $url")
 
         try {
+            // ✅ Настройка опций подключения
             val opts = IO.Options()
-            opts.transports = arrayOf("websocket")
-            opts.reconnection = false
-            opts.timeout = 10000
+            opts.transports = arrayOf("websocket")  // Только WebSocket
+            opts.reconnection = false               // Без авто-переподключения
+            opts.timeout = 10000                    // 10 секунд таймаут
 
             socket = IO.socket(url, opts)
 
+            // ✅ Регистрируем ВСЕ обработчики событий
             socket?.on(Socket.EVENT_CONNECT, onConnect)
             socket?.on(Socket.EVENT_DISCONNECT, onDisconnect)
             socket?.on(Socket.EVENT_CONNECT_ERROR, onConnectError)
-            socket?.on("new_message", onNewMessage)
             socket?.on("connected", onConnected)
+            socket?.on("new_message", onNewMessage)
             socket?.on("clients_updated", onClientsUpdated)
+
+            // ✅ Обработчики для диалогов
+            socket?.on("dialog_list_updated", onDialogListUpdated)
+            socket?.on("dialog_created", onDialogCreated)
+            socket?.on("dialog_deleted", onDialogDeleted)
+            socket?.on("dialog_error", onDialogError)
 
             socket?.connect()
 
@@ -124,6 +171,14 @@ class SocketManager private constructor() {
         notifyConnectionStateChanged(false, "Отключено")
     }
 
+    fun isConnected(): Boolean = isConnected
+    fun getClientId(): String? = clientId
+    fun getCurrentRoom(): String? = currentRoom
+
+    // ============================================================
+    // ПУБЛИЧНЫЕ МЕТОДЫ: СООБЩЕНИЯ
+    // ============================================================
+
     fun sendMessage(text: String, clientType: String = "user") {
         if (!isConnected) {
             notifyConnectionStateChanged(false, "Нет соединения")
@@ -140,12 +195,37 @@ class SocketManager private constructor() {
         Log.d(TAG, "Message sent: $text")
     }
 
-    fun isConnected(): Boolean = isConnected
-    fun getClientId(): String? = clientId
-    fun getCurrentRoom(): String? = currentRoom
+    // ============================================================
+    // ПУБЛИЧНЫЕ МЕТОДЫ: ДИАЛОГИ
+    // ============================================================
+
+    fun getDialogs() {
+        if (!isConnected) return
+        val json = JSONObject().put("client_id", clientId)
+        socket?.emit("get_dialogs", json)
+    }
+
+    fun createDialog() {
+        if (!isConnected) {
+            notifyConnectionError(ConnectionError.Unknown, "Нет соединения")
+            return
+        }
+        val json = JSONObject().put("client_id", clientId)
+        socket?.emit("create_dialog", json)
+        Log.d(TAG, "Request to create dialog")
+    }
+
+    fun deleteDialog(dialogId: String) {
+        if (!isConnected) return
+        val json = JSONObject()
+            .put("dialog_id", dialogId)
+            .put("client_id", clientId)
+        socket?.emit("delete_dialog", json)
+        Log.d(TAG, "Request to delete dialog: $dialogId")
+    }
 
     // ============================================================
-    // ВСПОМОГАТЕЛЬНЫЕ ФУНКЦИИ
+    // ВСПОМОГАТЕЛЬНЫЕ ФУНКЦИИ: ВАЛИДАЦИЯ
     // ============================================================
 
     private fun isValidIp(ip: String): Boolean {
@@ -159,7 +239,7 @@ class SocketManager private constructor() {
     }
 
     // ============================================================
-    // ОБРАБОТЧИКИ СОБЫТИЙ
+    // ОБРАБОТЧИКИ СОБЫТИЙ: ПОДКЛЮЧЕНИЕ
     // ============================================================
 
     private val onConnect = Emitter.Listener {
@@ -184,7 +264,6 @@ class SocketManager private constructor() {
 
         val error = args.getOrNull(0)
         val errorMessage = error?.toString() ?: "Неизвестная ошибка"
-
         Log.e(TAG, "Connection error: $errorMessage")
 
         val connectionError = when {
@@ -207,34 +286,62 @@ class SocketManager private constructor() {
 
     private val onConnected = Emitter.Listener { args ->
         try {
-            val firstArg = args?.getOrNull(0)
+            Log.d(TAG, "=== 🎯 onConnected ВЫЗВАН ===")
+            Log.d(TAG, "args count: ${args?.size ?: 0}")
 
-            val jsonData = when (firstArg) {
-                is JSONObject -> firstArg
-                is String -> JSONObject(firstArg)
-                is Map<*, *> -> {
-                    val json = JSONObject()
-                    firstArg.forEach { (key, value) ->
-                        if (key is String) json.put(key, value)
+            // ✅ Ищем JSONObject среди всех аргументов
+            var jsonData: JSONObject? = null
+
+            args?.forEachIndexed { index, arg ->
+                Log.d(TAG, "  [$index] class: ${arg?.javaClass?.name}, value: $arg")
+
+                when (arg) {
+                    is JSONObject -> {
+                        Log.d(TAG, "  ✓ Нашли JSONObject на позиции $index")
+                        jsonData = arg
                     }
-                    json
+                    is String -> {
+                        // Пробуем распарсить строку как JSON (если это не просто "connected")
+                        if (arg.startsWith("{")) {
+                            try {
+                                Log.d(TAG, "  ✓ Пробуем парсить String как JSON")
+                                jsonData = JSONObject(arg)
+                            } catch (e: Exception) {
+                                Log.w(TAG, "  ✗ Не удалось парсить строку: $arg")
+                            }
+                        }
+                    }
+                    is Map<*, *> -> {
+                        Log.d(TAG, "  ✓ Нашли Map на позиции $index, конвертируем")
+                        val json = JSONObject()
+                        arg.forEach { (key, value) ->
+                            if (key is String) json.put(key, value)
+                        }
+                        jsonData = json
+                    }
                 }
-                is org.json.JSONArray -> {
-                    if (firstArg.length() > 0) firstArg.get(0) as? JSONObject else null
-                }
-                else -> null
             }
 
-            clientId = jsonData?.optString("client_id", "")?.takeIf { it.isNotEmpty() }
-            currentRoom = jsonData?.optString("room", "")?.takeIf { it.isNotEmpty() }
+            if (jsonData != null) {
+                // ✅ Извлекаем данные
+                clientId = jsonData?.optString("client_id", "")?.takeIf { it.isNotEmpty() }
+                currentRoom = jsonData?.optString("room", "")?.takeIf { it.isNotEmpty() }
 
-            Log.d(TAG, "Client ID: $clientId")
-            Log.d(TAG, "Room: $currentRoom")
+                Log.d(TAG, "🎉 PARSED: clientId=$clientId, room=$currentRoom")
+            } else {
+                Log.e(TAG, "❌ Не удалось найти JSON данные в аргументах")
+            }
+
+            Log.d(TAG, "=== 🎯 END onConnected ===")
 
         } catch (e: Exception) {
-            Log.e(TAG, "Error parsing connected event", e)
+            Log.e(TAG, "❌ Error parsing connected event", e)
         }
     }
+
+    // ============================================================
+    // ОБРАБОТЧИКИ СОБЫТИЙ: СООБЩЕНИЯ
+    // ============================================================
 
     private val onNewMessage = Emitter.Listener { args ->
         try {
@@ -270,6 +377,82 @@ class SocketManager private constructor() {
             Log.e(TAG, "Error parsing clients", e)
         }
     }
+
+    // ============================================================
+    // ОБРАБОТЧИКИ СОБЫТИЙ: ДИАЛОГИ
+    // ============================================================
+
+    private val onDialogListUpdated = Emitter.Listener { args ->
+        try {
+            val data = args.getOrNull(0) as? JSONObject ?: return@Listener
+            val dialogsArray = data.getJSONArray("dialogs")
+            val count = data.optInt("count", 0)
+            val limit = data.optInt("limit", 10)
+
+            val dialogList = mutableListOf<DialogInfo>()
+            for (i in 0 until dialogsArray.length()) {
+                val dialog = dialogsArray.getJSONObject(i)
+                dialogList.add(
+                    DialogInfo(
+                        dialogId = dialog.optString("dialog_id", ""),
+                        roomId = dialog.optString("room_id", ""),
+                        createdAt = dialog.optString("created_at", ""),
+                        lastMessage = dialog.optString("last_message", ""),
+                        messageCount = dialog.optInt("message_count", 0)
+                    )
+                )
+            }
+
+            notifyDialogListUpdated(dialogList, count, limit)
+
+        } catch (e: Exception) {
+            Log.e(TAG, "Error parsing dialog list", e)
+        }
+    }
+
+    private val onDialogCreated = Emitter.Listener { args ->
+        try {
+            val data = args.getOrNull(0) as? JSONObject ?: return@Listener
+            val dialogId = data.optString("dialog_id", "")
+            val roomId = data.optString("room_id", "")
+            val createdAt = data.optString("created_at", "")
+            val autoCreated = data.optBoolean("auto_created", false)
+
+            notifyDialogCreated(dialogId, roomId, createdAt, autoCreated)
+
+        } catch (e: Exception) {
+            Log.e(TAG, "Error parsing dialog created", e)
+        }
+    }
+
+    private val onDialogDeleted = Emitter.Listener { args ->
+        try {
+            val data = args.getOrNull(0) as? JSONObject ?: return@Listener
+            val dialogId = data.optString("dialog_id", "")
+
+            notifyDialogDeleted(dialogId)
+
+        } catch (e: Exception) {
+            Log.e(TAG, "Error parsing dialog deleted", e)
+        }
+    }
+
+    private val onDialogError = Emitter.Listener { args ->
+        try {
+            val data = args.getOrNull(0) as? JSONObject ?: return@Listener
+            val error = data.optString("error", "")
+            val message = data.optString("message", "")
+
+            notifyDialogError(error, message)
+
+        } catch (e: Exception) {
+            Log.e(TAG, "Error parsing dialog error", e)
+        }
+    }
+
+    // ============================================================
+    // ОЧИСТКА
+    // ============================================================
 
     fun cleanup() {
         disconnect()

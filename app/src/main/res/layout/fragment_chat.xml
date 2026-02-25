@@ -6,6 +6,7 @@
     android:layout_height="match_parent"
     android:padding="16dp">
 
+    <!-- Статус подключения -->
     <TextView
         android:id="@+id/chatStatus"
         android:layout_width="wrap_content"
@@ -16,17 +17,44 @@
         app:layout_constraintTop_toTopOf="parent"
         app:layout_constraintStart_toStartOf="parent"/>
 
-    <androidx.recyclerview.widget.RecyclerView
-        android:id="@+id/messagesRecyclerView"
+    <!-- Кнопка "Новый диалог" -->
+    <Button
+        android:id="@+id/newDialogButton"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:text="➕ Новый диалог"
+        android:enabled="false"
+        android:layout_marginTop="8dp"
+        app:layout_constraintTop_toBottomOf="@id/chatStatus"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintEnd_toEndOf="parent"/>
+
+    <!-- Счётчик диалогов -->
+    <TextView
+        android:id="@+id/dialogCountText"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:text="0/10 диалогов"
+        android:textSize="12sp"
+        android:textColor="#666666"
+        android:layout_marginTop="4dp"
+        app:layout_constraintTop_toBottomOf="@id/newDialogButton"
+        app:layout_constraintStart_toStartOf="parent"/>
+
+    <!-- Контейнер для списка диалогов -->
+    <LinearLayout
+        android:id="@+id/dialogsContainer"
         android:layout_width="0dp"
         android:layout_height="0dp"
+        android:orientation="vertical"
         android:layout_marginTop="8dp"
         android:layout_marginBottom="8dp"
-        app:layout_constraintTop_toBottomOf="@id/chatStatus"
+        app:layout_constraintTop_toBottomOf="@id/dialogCountText"
         app:layout_constraintBottom_toTopOf="@id/messageInput"
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintEnd_toEndOf="parent"/>
 
+    <!-- Глобальное поле ввода (для активного диалога) -->
     <EditText
         android:id="@+id/messageInput"
         android:layout_width="0dp"

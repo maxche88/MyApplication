@@ -64,6 +64,21 @@ class SettingsFragment : Fragment() {
                 }
             }
         }
+        override fun onDialogListUpdated(dialogs: List<DialogInfo>, count: Int, limit: Int) {
+            // В настройках список диалогов не отображаем — заглушка
+        }
+
+        override fun onDialogCreated(dialogId: String, roomId: String, createdAt: String, autoCreated: Boolean) {
+            // В настройках создание диалога не обрабатываем — заглушка
+        }
+
+        override fun onDialogDeleted(dialogId: String) {
+            // В настройках удаление диалога не обрабатываем — заглушка
+        }
+
+        override fun onDialogError(error: String, message: String) {
+            // В настройках ошибки диалогов не обрабатываем — заглушка
+        }
     }
 
     override fun onCreateView(
